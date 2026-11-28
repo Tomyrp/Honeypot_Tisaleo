@@ -1,0 +1,22 @@
+name: Inspeccion Catalogo y Deteccion SQLi/XSS
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  test-sqli-xss:
+    name: Deteccion STRIDE y MAGERIT en Inventario
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Instalar dependencias
+        run: pip install -r requirements.txt
+      - name: Validar catalogo e inspeccion SQLi y XSS
+        run: pytest -v tests/test_honeypot.py -k "test_hu03_catalogo_inventario_y_filtros or test_hu04_detector_stride_magerit_todos_los_vectores"

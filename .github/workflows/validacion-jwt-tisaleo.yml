@@ -1,0 +1,22 @@
+name: Validacion JWT Tisaleo (H.U.02)
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  test-jwt-auth:
+    name: Emision y Firma Token JWT HS256
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Instalar dependencias
+        run: pip install -r requirements.txt
+      - name: Validar login senuelo y token JWT
+        run: pytest -v tests/test_honeypot.py -k "test_hu02_login_y_emision_jwt_senuelo"

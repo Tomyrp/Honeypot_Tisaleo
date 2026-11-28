@@ -1,0 +1,22 @@
+name: Cobertura Perimetral Pytest
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  pytest-coverage:
+    name: Cobertura Unitaria Python 3.11
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Instalar dependencias
+        run: pip install -r requirements.txt
+      - name: Ejecutar suite completa y medir cobertura
+        run: pytest -v --cov=app --cov-report=term-missing
