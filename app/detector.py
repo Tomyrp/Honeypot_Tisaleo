@@ -15,7 +15,7 @@ PATRONES_SQLI = [
 ]
 
 PATRONES_XSS = [
-    r"(<script.*?>)",
+    r"(<script[^>]*>)",
     r"(javascript:|onerror\s*=|onload\s*=)",
     r"(alert\s*\(|document\.cookie)",
 ]
@@ -60,6 +60,20 @@ def _construir_resultado(es_ataque: bool, tipo: str, stride: str, activo: str, s
         "nivel_severidad": severidad,
         "puntaje_riesgo": puntaje,
     }
+
+
+def _supera_umbral_fuerza_bruta(ip_origen: str, metodo: str, endpoint: str, codigo_respuesta: int, ahora: float) -> bool:
+    """RG-05: registra los intentos fallidos de login por IP y detecta 5 o más en 60 s."""
+    if "/auth/login" not in endpoint or metodo.upper() != "POST":
+        return False
+    if codigo_respuesta == 200:
+        INTENTOS_FALLIDOS_LOGIN_IP[ip_origen].clear()
+        return False
+    if codigo_respuesta != 401:
+        return False
+    INTENTOS_FALLIDOS_LOGIN_IP[ip_origen] = [t for t in INTENTOS_FALLIDOS_LOGIN_IP[ip_origen] if ahora - t < 60]
+    INTENTOS_FALLIDOS_LOGIN_IP[ip_origen].append(ahora)
+    return len(INTENTOS_FALLIDOS_LOGIN_IP[ip_origen]) >= 5
 
 
 def analizar_peticion_stride_magerit(
@@ -109,23 +123,15 @@ def analizar_peticion_stride_magerit(
             8.5,
         )
 
-    if "/auth/login" in endpoint and metodo.upper() == "POST":
-        if codigo_respuesta == 401:
-            INTENTOS_FALLIDOS_LOGIN_IP[ip_origen] = [
-                t for t in INTENTOS_FALLIDOS_LOGIN_IP[ip_origen] if ahora - t < 60
-            ]
-            INTENTOS_FALLIDOS_LOGIN_IP[ip_origen].append(ahora)
-            if len(INTENTOS_FALLIDOS_LOGIN_IP[ip_origen]) >= 5:
-                return _construir_resultado(
-                    True,
-                    "Fuerza Bruta Credenciales",
-                    "Spoofing",
-                    "Servicio de Autenticación y Emisión JWT (A01)",
-                    "ALTO",
-                    8.5,
-                )
-        elif codigo_respuesta == 200:
-            INTENTOS_FALLIDOS_LOGIN_IP[ip_origen].clear()
+    if _supera_umbral_fuerza_bruta(ip_origen, metodo, endpoint, codigo_respuesta, ahora):
+        return _construir_resultado(
+            True,
+            "Fuerza Bruta Credenciales",
+            "Spoofing",
+            "Servicio de Autenticación y Emisión JWT (A01)",
+            "ALTO",
+            8.5,
+        )
 
     # RG-06: Escáneres Automatizados (OWASP ZAP, Nmap NSE, Nikto, sqlmap) -> Information Disclosure (6.8 Medio)
     for herramienta in HERRAMIENTAS_ESCANEO:

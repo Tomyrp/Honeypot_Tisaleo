@@ -1,18 +1,32 @@
 import hashlib
-import os
 from sqlalchemy import text
-from app.database import AdminSessionLocal, Base, admin_engine, ADMIN_DATABASE_URL
+from sqlalchemy.engine import make_url
+from app.database import AdminSessionLocal, Base, admin_engine, ADMIN_DATABASE_URL, DATABASE_URL
 from app.models import ProductoInventarioSenuelo, UsuarioSenuelo
 
 
+def _modulo_sql_driver(driver: str):
+    """Devuelve el módulo de composición segura de SQL del controlador PostgreSQL en uso."""
+    if driver == "psycopg":
+        from psycopg import sql as modulo_sql
+    else:
+        from psycopg2 import sql as modulo_sql
+    return modulo_sql
+
+
 def _aplicar_privilegios_minimos_postgres():
-    """Configura el rol operativo honeypot_app con INSERT/SELECT exclusivo en audit_logs (SG04 / CP17)."""
+    """Configura el rol operativo con INSERT/SELECT exclusivo en audit_logs (SG04 / CP17).
+
+    El nombre y la contraseña del rol se toman de DATABASE_URL (sin credenciales en el código)
+    y las sentencias se componen con identificadores y literales escapados por el controlador.
+    """
     if not ADMIN_DATABASE_URL.startswith("postgresql"):
         return
 
-    app_role = os.getenv("HONEYPOT_DB_APP_USER", "honeypot_app")
-    app_pass = os.getenv("HONEYPOT_DB_APP_PASS", "tisaleo_app_2026")
-    if not app_role.isidentifier():
+    url_operativa = make_url(DATABASE_URL)
+    app_role = url_operativa.username
+    app_pass = url_operativa.password
+    if not app_role or not app_pass or not app_role.isidentifier():
         return
 
     with admin_engine.begin() as conn:
@@ -20,16 +34,27 @@ def _aplicar_privilegios_minimos_postgres():
             text("SELECT 1 FROM pg_roles WHERE rolname = :rol"),
             {"rol": app_role},
         ).scalar()
-        if not existe:
-            conn.execute(text(f"CREATE ROLE {app_role} WITH LOGIN PASSWORD '{app_pass}'"))
 
-        conn.execute(text(f"GRANT USAGE ON SCHEMA public TO {app_role}"))
-        conn.execute(
-            text(f"GRANT SELECT, INSERT, UPDATE ON usuarios_senuelo, inventario_tisaleo TO {app_role}")
-        )
-        conn.execute(text(f"GRANT SELECT, INSERT ON audit_logs TO {app_role}"))
-        conn.execute(text(f"REVOKE UPDATE, DELETE, TRUNCATE ON audit_logs FROM {app_role}"))
-        conn.execute(text(f"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO {app_role}"))
+        sql = _modulo_sql_driver(conn.dialect.driver)
+        rol = sql.Identifier(app_role)
+        sentencias = [
+            sql.SQL("GRANT USAGE ON SCHEMA public TO {}").format(rol),
+            sql.SQL("GRANT SELECT, INSERT, UPDATE ON usuarios_senuelo, inventario_tisaleo TO {}").format(rol),
+            sql.SQL("GRANT SELECT, INSERT ON audit_logs TO {}").format(rol),
+            sql.SQL("REVOKE UPDATE, DELETE, TRUNCATE ON audit_logs FROM {}").format(rol),
+            sql.SQL("GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO {}").format(rol),
+        ]
+        if not existe:
+            sentencias.insert(
+                0, sql.SQL("CREATE ROLE {} WITH LOGIN PASSWORD {}").format(rol, sql.Literal(app_pass))
+            )
+
+        cursor = conn.connection.cursor()
+        try:
+            for sentencia in sentencias:
+                cursor.execute(sentencia)
+        finally:
+            cursor.close()
 
 
 def inicializar_datos_semilla():

@@ -14,8 +14,8 @@ st.set_page_config(
     layout="wide",
 )
 
-DEFAULT_DB = "postgresql://honeypot_app:tisaleo_app_2026@localhost:5437/honeypot_tisaleo"
-DATABASE_URL = os.getenv("DATABASE_URL", DEFAULT_DB)
+# La cadena de conexión llega por variable de entorno (docker-compose); sin ella se usa la base SQLite local.
+DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./honeypot_tisaleo.db")
 # Intervalo de actualización automática del tablero (segundos), configurable por variable de entorno
 INTERVALO_REFRESCO_S = max(2, int(os.getenv("DASHBOARD_REFRESH_S", "5")))
 
@@ -63,8 +63,7 @@ if df.empty:
         "`python scripts/simulador_ataques.py`"
     )
 else:
-    es_bool = df["es_ataque"].dtype == bool
-    df_ataques = df[df["es_ataque"]] if es_bool else df[df["es_ataque"] == 1]
+    df_ataques = df[df["es_ataque"].astype(bool)]
 
     # Barra Lateral de Control (Figura 18 / CP20)
     st.sidebar.header("⚙️ Filtros Perimetrales")
@@ -178,9 +177,9 @@ else:
         df["categoria_stride"].isin(filtro_stride) & df["nivel_severidad"].isin(filtro_severidad)
     ]
     if estado_vista == "Solo alertas detectadas":
-        df_filtrado = df_filtrado[df_filtrado["es_ataque"] == True]
+        df_filtrado = df_filtrado[df_filtrado["es_ataque"].astype(bool)]
     elif estado_vista == "Solo tráfico normal":
-        df_filtrado = df_filtrado[df_filtrado["es_ataque"] == False]
+        df_filtrado = df_filtrado[~df_filtrado["es_ataque"].astype(bool)]
 
     columnas_mostrar = [
         "id",

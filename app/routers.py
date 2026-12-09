@@ -1,5 +1,6 @@
 import hashlib
 import os
+import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -13,9 +14,9 @@ from app.database import get_db
 from app.models import ProductoInventarioSenuelo, RegistroAuditoriaHoneypot, UsuarioSenuelo
 from app.schemas import LoginRequest, ProductoCreateRequest, RegisterUserRequest
 
-JWT_SECRET_SENUELO = os.getenv(
-    "HONEYPOT_JWT_SECRET", "tisaleo_senuelo_jwt_hs256_aislado_2026"
-)
+# Secreto de firma del testigo señuelo: se toma de la variable de entorno o, si no existe,
+# se genera aleatoriamente en cada arranque (no se almacenan secretos en el código fuente).
+JWT_SECRET_SENUELO = os.getenv("HONEYPOT_JWT_SECRET") or secrets.token_urlsafe(48)
 ALGORITHM = "HS256"
 EXPIRACION_JWT_SEGUNDOS = 1800
 
