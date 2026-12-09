@@ -1,4 +1,7 @@
 import os
+import time
+from datetime import datetime, timezone
+
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
@@ -13,6 +16,8 @@ st.set_page_config(
 
 DEFAULT_DB = "postgresql://honeypot_app:tisaleo_app_2026@localhost:5437/honeypot_tisaleo"
 DATABASE_URL = os.getenv("DATABASE_URL", DEFAULT_DB)
+# Intervalo de actualización automática del tablero (segundos), configurable por variable de entorno
+INTERVALO_REFRESCO_S = max(2, int(os.getenv("DASHBOARD_REFRESH_S", "5")))
 
 
 @st.cache_resource
@@ -32,6 +37,19 @@ st.title("🛡️ Tablero de Seguridad Perimetral — Honeypot Cantón Tisaleo")
 st.markdown(
     "**Monitoreo Detectivo de Amenazas STRIDE y Evaluación Cuantitativa de Riesgos MAGERIT v3.0 — "
     "Asociación de Emprendedores de Tisaleo**"
+)
+
+# Control de actualización automática (OE3: visualización en tiempo real de alertas)
+st.sidebar.header("⏱️ Actualización")
+auto_refresco = st.sidebar.toggle(
+    f"Actualización automática (cada {INTERVALO_REFRESCO_S} s)",
+    value=True,
+    help="Vuelve a consultar audit_logs en PostgreSQL de forma periódica sin intervención manual.",
+)
+st.caption(
+    "Última consulta a audit_logs: "
+    + datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    + (f" · actualización automática cada {INTERVALO_REFRESCO_S} s" if auto_refresco else " · actualización automática pausada")
 )
 
 try:
@@ -184,3 +202,9 @@ else:
     ]
     columnas_presentes = [c for c in columnas_mostrar if c in df_filtrado.columns]
     st.dataframe(df_filtrado[columnas_presentes], use_container_width=True, height=350)
+
+# Ciclo de actualización automática: espera el intervalo y vuelve a ejecutar el script,
+# lo que reconsulta audit_logs y refresca KPI, gráficas y explorador de evidencias.
+if auto_refresco:
+    time.sleep(INTERVALO_REFRESCO_S)
+    st.rerun()
