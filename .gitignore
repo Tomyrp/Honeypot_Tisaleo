@@ -1,4 +1,13 @@
-venv/
 __pycache__/
-*.db
+*.py[cod]
+*$py.class
+venv/
+.venv/
+env/
 .pytest_cache/
+.coverage
+coverage.xml
+*.db
+*.sqlite3
+reporte_owasp_zap*.html
+zap_report*.html

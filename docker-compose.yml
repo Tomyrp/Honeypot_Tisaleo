@@ -1,26 +1,29 @@
 services:
   db:
     image: postgres:15-alpine
-    container_name: honeypot_postgres_tisaleo
+    container_name: honeypot_db
     restart: always
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: tisaleo2026
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tisaleo2026}
       POSTGRES_DB: honeypot_tisaleo
     ports:
       - "5437:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: [ "CMD-SHELL", "pg_isready -U postgres -d honeypot_tisaleo" ]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d honeypot_tisaleo"]
       interval: 3s
       timeout: 3s
       retries: 10
 
   honeypot_api:
     build: .
-    container_name: honeypot_api_tisaleo
+    container_name: honeypot_api
     restart: always
     environment:
-      DATABASE_URL: postgresql://postgres:tisaleo2026@db:5432/honeypot_tisaleo
+      ADMIN_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-tisaleo2026}@db:5432/honeypot_tisaleo
+      DATABASE_URL: postgresql://honeypot_app:${HONEYPOT_DB_APP_PASS:-tisaleo_app_2026}@db:5432/honeypot_tisaleo
     ports:
       - "8000:8000"
     depends_on:
@@ -30,13 +33,18 @@ services:
 
   honeypot_dashboard:
     build: .
-    container_name: honeypot_dashboard_tisaleo
+    container_name: honeypot_dashboard
     restart: always
     environment:
-      DATABASE_URL: postgresql://postgres:tisaleo2026@db:5432/honeypot_tisaleo
+      DATABASE_URL: postgresql://honeypot_app:${HONEYPOT_DB_APP_PASS:-tisaleo_app_2026}@db:5432/honeypot_tisaleo
     ports:
       - "8501:8501"
     depends_on:
       db:
         condition: service_healthy
+      honeypot_api:
+        condition: service_started
     command: streamlit run dashboard/app_streamlit.py --server.port 8501 --server.address 0.0.0.0
+
+volumes:
+  pgdata:

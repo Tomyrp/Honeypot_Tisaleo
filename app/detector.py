@@ -1,152 +1,144 @@
 import re
 from collections import defaultdict
 from time import time
+from urllib.parse import unquote_plus
 
-# Diccionarios en memoria para contar cuántas peticiones hace cada IP por minuto
 HISTORIAL_PETICIONES_IP = defaultdict(list)
-INTENTOS_LOGIN_IP = defaultdict(int)
+INTENTOS_FALLIDOS_LOGIN_IP = defaultdict(list)
 
-# 1. Firmas de Inyección SQL (SQLi) -> STRIDE: Tampering (Manipulación)
 PATRONES_SQLI = [
     r"(\bOR\b\s+['\"]?\d+['\"]?\s*=\s*['\"]?\d+)",
     r"(--|/\*)",
     r"(\bUNION\b\s+\bSELECT\b)",
     r"(\bDROP\b\s+\bTABLE\b|\bDELETE\b\s+\bFROM\b)",
-    r"('|\")\s*(OR|AND)\s*('|\")"
+    r"('|\")\s*(OR|AND)\s*('|\")",
 ]
 
-# 2. Firmas de Cross-Site Scripting (XSS) -> STRIDE: Tampering
 PATRONES_XSS = [
     r"(<script.*?>)",
     r"(javascript:|onerror\s*=|onload\s*=)",
-    r"(alert\s*\(|document\.cookie)"
+    r"(alert\s*\(|document\.cookie)",
 ]
 
-# 3. Firmas de Recorrido de Directorios -> STRIDE: Information Disclosure
 PATRONES_PATH_TRAVERSAL = [
     r"(\.\./|\.\.\\|%2e%2e%2f)",
-    r"(/etc/passwd|win\.ini|\.env|wp-admin|phpmyadmin)"
+    r"(/etc/passwd|win\.ini|\.env|wp-admin|phpmyadmin)",
 ]
 
-# 4. Firmas de Escalamiento de Privilegios -> STRIDE: Elevation of Privilege
 PATRONES_ESCALAMIENTO = [
     r"(\"rol\"\s*:\s*\"admin\"|\"rol\"\s*:\s*\"root\")",
-    r"(alg\s*:\s*none|is_admin=true)"
+    r"(alg\s*:\s*none|is_admin=true)",
 ]
 
-# 5. Nombre de herramientas de hacking conocidas en la cabecera User-Agent
-HERRAMIENTAS_ESCANEO = ["sqlmap", "nmap", "zaproxy", "owasp", "nikto", "hydra", "burp"]
+HERRAMIENTAS_ESCANEO = ["sqlmap", "nmap", "zaproxy", "owasp", "zap", "nikto", "burp"]
 
 
-def analizar_peticion_stride_magerit(ip_origen: str, metodo: str, endpoint: str, query_params: str, user_agent: str, payload: str):
-    # A. Contamos cuántas peticiones ha enviado esta misma IP en los últimos 60 segundos
+def reiniciar_estado_detector():
+    """Limpia ventanas en memoria para pruebas deterministas."""
+    HISTORIAL_PETICIONES_IP.clear()
+    INTENTOS_FALLIDOS_LOGIN_IP.clear()
+
+
+def _coincide_alguno(patrones: list, texto: str) -> bool:
+    return any(re.search(p, texto, re.IGNORECASE) for p in patrones)
+
+
+def _determinar_activo_magerit(endpoint: str) -> str:
+    if "/auth" in endpoint:
+        return "Servicio de Autenticación y Emisión JWT (A01)"
+    if "/inventario" in endpoint:
+        return "Catálogo e Inventario Comercial (A02)"
+    return "API REST Perimetral de Gestión Comercial (A04)"
+
+
+def _construir_resultado(es_ataque: bool, tipo: str, stride: str, activo: str, severidad: str, puntaje: float) -> dict:
+    return {
+        "es_ataque": es_ataque,
+        "tipo_ataque": tipo,
+        "categoria_stride": stride,
+        "activo_magerit": activo,
+        "nivel_severidad": severidad,
+        "puntaje_riesgo": puntaje,
+    }
+
+
+def analizar_peticion_stride_magerit(
+    ip_origen: str,
+    metodo: str,
+    endpoint: str,
+    query_params: str,
+    user_agent: str,
+    payload: str,
+    codigo_respuesta: int = 200,
+) -> dict:
     ahora = time()
     HISTORIAL_PETICIONES_IP[ip_origen] = [t for t in HISTORIAL_PETICIONES_IP[ip_origen] if ahora - t < 60]
     HISTORIAL_PETICIONES_IP[ip_origen].append(ahora)
     frecuencia_minuto = len(HISTORIAL_PETICIONES_IP[ip_origen])
 
-    # Unimos ruta, parámetros y cuerpo del mensaje para buscar código malicioso
-    texto_inspeccion = f"{endpoint} {query_params} {payload}".lower()
+    texto_inspeccion = unquote_plus(f"{endpoint} {query_params} {payload}")
     ua_lower = (user_agent or "").lower()
+    activo = _determinar_activo_magerit(endpoint)
 
-    # B. Identificamos qué activo MAGERIT está siendo tocado según la ruta
-    if "/auth" in endpoint:
-        activo_magerit = "Servicio de Autenticación y Credenciales JWT"
-    elif "/inventario" in endpoint:
-        activo_magerit = "Catálogo e Inventario Agrícola de Productores"
-    else:
-        activo_magerit = "API REST Perimetral de Gestión Comercial"
+    # RG-01: Inyección SQL (SQLi) -> Tampering (9.4 Crítico)
+    if _coincide_alguno(PATRONES_SQLI, texto_inspeccion):
+        return _construir_resultado(True, "Inyección SQL (SQLi)", "Tampering", activo, "CRÍTICO", 9.4)
 
-    # C. Regla 1: ¿Contiene Inyección SQL?
-    for patron in PATRONES_SQLI:
-        if re.search(patron, texto_inspeccion, re.IGNORECASE):
-            return {
-                "es_ataque": True,
-                "tipo_ataque": "Inyección SQL (SQLi)",
-                "categoria_stride": "Tampering (Manipulación)",
-                "activo_magerit": activo_magerit,
-                "nivel_severidad": "CRÍTICO",
-                "puntaje_riesgo": 9.4
-            }
+    # RG-02: Cross-Site Scripting (XSS) -> Tampering (8.1 Alto)
+    if _coincide_alguno(PATRONES_XSS, texto_inspeccion):
+        return _construir_resultado(True, "Cross-Site Scripting (XSS)", "Tampering", activo, "ALTO", 8.1)
 
-    # D. Regla 2: ¿Contiene scripts maliciosos XSS?
-    for patron in PATRONES_XSS:
-        if re.search(patron, texto_inspeccion, re.IGNORECASE):
-            return {
-                "es_ataque": True,
-                "tipo_ataque": "Inyección de Comandos Web (XSS)",
-                "categoria_stride": "Tampering (Manipulación)",
-                "activo_magerit": activo_magerit,
-                "nivel_severidad": "ALTO",
-                "puntaje_riesgo": 8.1
-            }
+    # RG-03: Escalamiento de Privilegios JSON -> Elevation of Privilege (9.2 Crítico)
+    if _coincide_alguno(PATRONES_ESCALAMIENTO, texto_inspeccion):
+        return _construir_resultado(
+            True, "Escalamiento de Privilegios", "Elevation of Privilege", activo, "CRÍTICO", 9.2
+        )
 
-    # E. Regla 3: ¿Intenta ponerse rol "admin" o "root"?
-    for patron in PATRONES_ESCALAMIENTO:
-        if re.search(patron, texto_inspeccion, re.IGNORECASE):
-            return {
-                "es_ataque": True,
-                "tipo_ataque": "Escalamiento de Privilegios / Rol Admin",
-                "categoria_stride": "Elevation of Privilege (Elevación de Privilegios)",
-                "activo_magerit": activo_magerit,
-                "nivel_severidad": "CRÍTICO",
-                "puntaje_riesgo": 9.2
-            }
+    # RG-04: Path Traversal -> Information Disclosure (7.8 Alto)
+    if _coincide_alguno(PATRONES_PATH_TRAVERSAL, texto_inspeccion):
+        return _construir_resultado(True, "Path Traversal", "Information Disclosure", activo, "ALTO", 7.8)
 
-    # F. Regla 4: ¿Intenta robar archivos ocultos con ../../etc/passwd?
-    for patron in PATRONES_PATH_TRAVERSAL:
-        if re.search(patron, texto_inspeccion, re.IGNORECASE):
-            return {
-                "es_ataque": True,
-                "tipo_ataque": "Recorrido de Directorios / Exposición de Archivos",
-                "categoria_stride": "Information Disclosure (Divulgación de Información)",
-                "activo_magerit": activo_magerit,
-                "nivel_severidad": "ALTO",
-                "puntaje_riesgo": 7.8
-            }
+    # RG-05: Fuerza Bruta Credenciales (firma Hydra o >= 5 intentos fallidos en 60s) -> Spoofing (8.5 Alto)
+    if "hydra" in ua_lower or "brute" in ua_lower:
+        return _construir_resultado(
+            True,
+            "Fuerza Bruta Credenciales",
+            "Spoofing",
+            "Servicio de Autenticación y Emisión JWT (A01)",
+            "ALTO",
+            8.5,
+        )
 
-    # G. Regla 5: ¿Está intentando adivinar contraseñas varias veces en /auth/login (Fuerza Bruta)?
     if "/auth/login" in endpoint and metodo.upper() == "POST":
-        INTENTOS_LOGIN_IP[ip_origen] += 1
-        if INTENTOS_LOGIN_IP[ip_origen] >= 3 or "hydra" in ua_lower or "brute" in ua_lower:
-            return {
-                "es_ataque": True,
-                "tipo_ataque": "Ataque de Fuerza Bruta / Diccionario",
-                "categoria_stride": "Spoofing (Suplantación de Identidad)",
-                "activo_magerit": "Servicio de Autenticación y Credenciales JWT",
-                "nivel_severidad": "ALTO",
-                "puntaje_riesgo": 8.5
-            }
+        if codigo_respuesta == 401:
+            INTENTOS_FALLIDOS_LOGIN_IP[ip_origen] = [
+                t for t in INTENTOS_FALLIDOS_LOGIN_IP[ip_origen] if ahora - t < 60
+            ]
+            INTENTOS_FALLIDOS_LOGIN_IP[ip_origen].append(ahora)
+            if len(INTENTOS_FALLIDOS_LOGIN_IP[ip_origen]) >= 5:
+                return _construir_resultado(
+                    True,
+                    "Fuerza Bruta Credenciales",
+                    "Spoofing",
+                    "Servicio de Autenticación y Emisión JWT (A01)",
+                    "ALTO",
+                    8.5,
+                )
+        elif codigo_respuesta == 200:
+            INTENTOS_FALLIDOS_LOGIN_IP[ip_origen].clear()
 
-    # H. Regla 6: ¿Viene desde un escáner como Nmap, OWASP ZAP o SQLMap?
+    # RG-06: Escáneres Automatizados (OWASP ZAP, Nmap NSE, Nikto, sqlmap) -> Information Disclosure (6.8 Medio)
     for herramienta in HERRAMIENTAS_ESCANEO:
         if herramienta in ua_lower:
-            return {
-                "es_ataque": True,
-                "tipo_ataque": f"Escaneo Automatizado ({herramienta.upper()})",
-                "categoria_stride": "Information Disclosure (Divulgación de Información)",
-                "activo_magerit": activo_magerit,
-                "nivel_severidad": "MEDIO",
-                "puntaje_riesgo": 6.8
-            }
+            return _construir_resultado(
+                True, "Escaneo Automatizado", "Information Disclosure", activo, "MEDIO", 6.8
+            )
 
-    # I. Regla 7: ¿Envió más de 35 peticiones en un solo minuto (Denegación de Servicio)?
+    # RG-07: Ráfaga Volumétrica (> 35 peticiones/minuto por IP) -> Denial of Service (8.0 Alto)
     if frecuencia_minuto > 35:
-        return {
-            "es_ataque": True,
-            "tipo_ataque": "Ráfaga Masiva de Peticiones (DoS)",
-            "categoria_stride": "Denial of Service (Denegación de Servicio)",
-            "activo_magerit": activo_magerit,
-            "nivel_severidad": "ALTO",
-            "puntaje_riesgo": 8.0
-        }
+        return _construir_resultado(
+            True, "Ráfaga Anómala HTTP (DoS)", "Denial of Service", activo, "ALTO", 8.0
+        )
 
-    # Si no cayó en ninguna regla maliciosa, se registra como tráfico normal
-    return {
-        "es_ataque": False,
-        "tipo_ataque": "Tráfico Legítimo",
-        "categoria_stride": "Ninguna (Operación Normal)",
-        "activo_magerit": activo_magerit,
-        "nivel_severidad": "BAJO",
-        "puntaje_riesgo": 1.2
-    }
+    # RG-08: Tráfico Normal -> Operación Normal (1.2 Bajo)
+    return _construir_resultado(False, "Tráfico Normal", "Ninguna (Operación Normal)", activo, "BAJO", 1.2)

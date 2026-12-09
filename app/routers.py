@@ -1,136 +1,237 @@
 import hashlib
-from datetime import datetime, timedelta
+import os
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Header
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi.responses import JSONResponse
+from jose import JWTError, jwt
 from sqlalchemy import func
-from jose import jwt
+from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import UsuarioSenuelo, ProductoInventarioSenuelo, RegistroAuditoriaHoneypot
-from app.schemas import LoginRequest, RegisterUserRequest, ProductoCreateRequest
+from app.models import ProductoInventarioSenuelo, RegistroAuditoriaHoneypot, UsuarioSenuelo
+from app.schemas import LoginRequest, ProductoCreateRequest, RegisterUserRequest
 
-# Clave secreta para firmar los tokens JWT falsos (señuelo)
-SECRET_KEY_SENUELO = "clave_secreta_honeypot_productores_tisaleo_2026_espe"
+JWT_SECRET_SENUELO = os.getenv(
+    "HONEYPOT_JWT_SECRET", "tisaleo_senuelo_jwt_hs256_aislado_2026"
+)
 ALGORITHM = "HS256"
+EXPIRACION_JWT_SEGUNDOS = 1800
 
 router = APIRouter()
 
-# =====================================================================
-# SPRINT 01: RUTAS SEÑUELO DE AUTENTICACIÓN (Figuras 8, 9 y 10)
-# =====================================================================
-@router.post("/api/v1/auth/register", tags=["Sprint 01 - Autenticación Señuelo"])
+
+@router.get("/", tags=["Estado Perimetral"])
+def raiz_servicio_senuelo():
+    return {
+        "servicio": "Plataforma de Gestión Comercial de Productores del Cantón Tisaleo",
+        "version": "1.0.0",
+        "estado": "operativo",
+    }
+
+
+@router.post(
+    "/api/v1/auth/register",
+    status_code=status.HTTP_201_CREATED,
+    tags=["Autenticación Señuelo"],
+)
 def registrar_usuario_senuelo(datos: RegisterUserRequest, db: Session = Depends(get_db)):
     existente = db.query(UsuarioSenuelo).filter(UsuarioSenuelo.username == datos.username).first()
     if existente:
-        return {"estado": "registrado", "mensaje": f"El usuario {datos.username} ya consta en el padrón."}
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"El usuario '{datos.username}' ya consta registrado en el padrón.",
+        )
+
+    sector_asociacion = datos.asociacion_sector or datos.asociacion or "Asociación de Emprendedores de Tisaleo"
+    correo = datos.correo or f"{datos.username}@emprendedorestisaleo.ec"
 
     nuevo = UsuarioSenuelo(
         username=datos.username,
-        correo=datos.correo,
+        correo=correo,
         password_hash=hashlib.sha256(datos.password.encode()).hexdigest(),
-        rol=datos.rol or "productor_tisaleo",
-        asociacion=datos.asociacion or "Asociación Agropecuaria Tisaleo"
+        rol=datos.rol or "productor",
+        asociacion=sector_asociacion,
     )
     db.add(nuevo)
     db.commit()
     db.refresh(nuevo)
     return {
         "estado": "registro_exitoso",
-        "mensaje": "Productor registrado correctamente en el sistema comercial.",
-        "usuario": {"id": nuevo.id, "username": nuevo.username, "rol": nuevo.rol, "asociacion": nuevo.asociacion}
+        "mensaje": "Socio productor registrado en el sistema comercial.",
+        "usuario": {
+            "id": nuevo.id,
+            "username": nuevo.username,
+            "rol": nuevo.rol,
+            "asociacion": nuevo.asociacion,
+        },
     }
 
 
-@router.post("/api/v1/auth/login", tags=["Sprint 01 - Autenticación Señuelo"])
+@router.post("/api/v1/auth/login", tags=["Autenticación Señuelo"])
 def login_senuelo(credenciales: LoginRequest, db: Session = Depends(get_db)):
     usuario = db.query(UsuarioSenuelo).filter(UsuarioSenuelo.username == credenciales.username).first()
+    hash_enviado = hashlib.sha256(credenciales.password.encode()).hexdigest()
 
-    # Generamos siempre un token JWT señuelo para engañar y rastrear al atacante
-    token_falso = jwt.encode(
+    if not usuario or usuario.password_hash != hash_enviado:
+        return JSONResponse(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            content={"detail": "Credenciales inválidas para la plataforma comercial."},
+        )
+
+    expira = datetime.now(timezone.utc) + timedelta(seconds=EXPIRACION_JWT_SEGUNDOS)
+    token_senuelo = jwt.encode(
         {
-            "sub": credenciales.username,
-            "rol": usuario.rol if usuario else "productor_monitoreado",
+            "sub": usuario.username,
+            "rol": usuario.rol,
             "ambito": "honeypot_tisaleo_aislado",
-            "exp": datetime.utcnow() + timedelta(minutes=45)
+            "exp": expira,
         },
-        SECRET_KEY_SENUELO,
-        algorithm=ALGORITHM
+        JWT_SECRET_SENUELO,
+        algorithm=ALGORITHM,
     )
     return {
-        "access_token": token_falso,
+        "access_token": token_senuelo,
         "token_type": "bearer",
-        "expira_en_segundos": 2700,
-        "usuario": credenciales.username,
-        "mensaje": "Autenticación procesada en la Plataforma Comercial de Productores de Tisaleo."
+        "expira_en_segundos": EXPIRACION_JWT_SEGUNDOS,
+        "usuario": usuario.username,
+        "rol": usuario.rol,
     }
 
 
-@router.get("/api/v1/auth/me", tags=["Sprint 01 - Autenticación Señuelo"])
-def verificar_perfil_senuelo(authorization: Optional[str] = Header(default="Bearer token_senuelo_activo")):
+@router.get("/api/v1/auth/me", tags=["Autenticación Señuelo"])
+def verificar_perfil_senuelo(authorization: Optional[str] = Header(default=None)):
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Cabecera Authorization Bearer requerida.",
+        )
+
+    token = authorization.split(" ", 1)[1].strip()
+    try:
+        payload = jwt.decode(token, JWT_SECRET_SENUELO, algorithms=[ALGORITHM])
+    except JWTError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Firma de testigo JWT inválida o expirada.",
+        ) from exc
+
     return {
-        "usuario": "prod_mora_alobamba",
-        "rol": "productor_verificado",
-        "centro_acopio": "Centro de Acopio Mayorista Tisaleo",
-        "token_recibido": authorization,
-        "estado_cuenta": "ACTIVA"
+        "usuario": payload.get("sub"),
+        "rol": payload.get("rol", "productor"),
+        "centro_comercial": "Asociación de Emprendedores de Tisaleo",
+        "estado_cuenta": "ACTIVA",
     }
 
 
-# =====================================================================
-# SPRINT 02: RUTAS SEÑUELO DE INVENTARIO Y AUDITORÍA (Figuras 13 y 14)
-# =====================================================================
-@router.get("/api/v1/inventario", tags=["Sprint 02 - Inventario y Auditoría"])
-def consultar_inventario_senuelo(sector: Optional[str] = None, variedad: Optional[str] = None, db: Session = Depends(get_db)):
+@router.get("/api/v1/inventario", tags=["Catálogo e Inventario Señuelo"])
+def consultar_inventario_senuelo(
+    categoria: Optional[str] = None,
+    sector: Optional[str] = None,
+    busqueda: Optional[str] = None,
+    db: Session = Depends(get_db),
+):
     consulta = db.query(ProductoInventarioSenuelo)
+    if categoria:
+        consulta = consulta.filter(ProductoInventarioSenuelo.categoria.ilike(f"%{categoria}%"))
     if sector:
         consulta = consulta.filter(ProductoInventarioSenuelo.sector.ilike(f"%{sector}%"))
-    if variedad:
-        consulta = consulta.filter(ProductoInventarioSenuelo.variedad.ilike(f"%{variedad}%"))
+    if busqueda:
+        consulta = consulta.filter(ProductoInventarioSenuelo.producto.ilike(f"%{busqueda}%"))
     lotes = consulta.all()
     return {
         "canton": "Tisaleo - Provincia de Tungurahua",
         "total_lotes_registrados": len(lotes),
-        "catalogo_inventario": lotes
+        "catalogo_inventario": lotes,
     }
 
 
-@router.post("/api/v1/inventario", tags=["Sprint 02 - Inventario y Auditoría"])
+@router.post(
+    "/api/v1/inventario",
+    status_code=status.HTTP_201_CREATED,
+    tags=["Catálogo e Inventario Señuelo"],
+)
 def registrar_lote_senuelo(lote: ProductoCreateRequest, db: Session = Depends(get_db)):
-    existente = db.query(ProductoInventarioSenuelo).filter(ProductoInventarioSenuelo.codigo_lote == lote.codigo_lote).first()
+    precio = lote.precio_unitario_usd if lote.precio_unitario_usd is not None else lote.precio_usd
+    if precio is None or precio <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="El precio unitario debe ser mayor que cero.",
+        )
+
+    unidades = lote.unidades_disponibles or lote.cantidad_gavetas or 10
+    categoria = lote.categoria or lote.variedad or "Comercial"
+
+    existente = (
+        db.query(ProductoInventarioSenuelo)
+        .filter(ProductoInventarioSenuelo.codigo_lote == lote.codigo_lote)
+        .first()
+    )
     if not existente:
-        nuevo = ProductoInventarioSenuelo(**lote.model_dump())
+        nuevo = ProductoInventarioSenuelo(
+            codigo_lote=lote.codigo_lote,
+            producto=lote.producto,
+            categoria=categoria,
+            productor=lote.productor or "Asociación de Emprendedores de Tisaleo",
+            sector=lote.sector,
+            unidades_disponibles=unidades,
+            precio_unitario_usd=precio,
+            disponible_venta=lote.disponible_venta,
+        )
         db.add(nuevo)
         db.commit()
     return {
         "estado": "lote_registrado",
-        "mensaje": "Lote agrícola registrado en el catálogo comercial de Tisaleo.",
-        "codigo_lote": lote.codigo_lote
+        "mensaje": "Registro comercial almacenado en el catálogo aislado de Tisaleo.",
+        "codigo_lote": lote.codigo_lote,
     }
 
 
-@router.get("/api/v1/auditoria/logs", tags=["Sprint 02 - Inventario y Auditoría"])
+@router.get("/api/v1/auditoria/logs", tags=["Auditoría y Métricas"])
 def listar_bitacoras(limite: int = 50, db: Session = Depends(get_db)):
-    return db.query(RegistroAuditoriaHoneypot).order_by(RegistroAuditoriaHoneypot.id.desc()).limit(limite).all()
+    return (
+        db.query(RegistroAuditoriaHoneypot)
+        .order_by(RegistroAuditoriaHoneypot.id.desc())
+        .limit(limite)
+        .all()
+    )
 
 
-# =====================================================================
-# SPRINT 03: MÉTRICAS CONSOLIDADAS STRIDE Y MAGERIT
-# =====================================================================
-@router.get("/api/v1/auditoria/resumen", tags=["Sprint 03 - Métricas STRIDE y MAGERIT"])
+@router.get("/api/v1/auditoria/resumen", tags=["Auditoría y Métricas"])
 def resumen_metricas(db: Session = Depends(get_db)):
     total = db.query(func.count(RegistroAuditoriaHoneypot.id)).scalar() or 0
-    ataques = db.query(func.count(RegistroAuditoriaHoneypot.id)).filter(RegistroAuditoriaHoneypot.es_ataque.is_(True)).scalar() or 0
+    ataques = (
+        db.query(func.count(RegistroAuditoriaHoneypot.id))
+        .filter(RegistroAuditoriaHoneypot.es_ataque.is_(True))
+        .scalar()
+        or 0
+    )
     ips = db.query(func.count(func.distinct(RegistroAuditoriaHoneypot.ip_origen))).scalar() or 0
-    riesgo = db.query(func.avg(RegistroAuditoriaHoneypot.puntaje_riesgo)).filter(RegistroAuditoriaHoneypot.es_ataque.is_(True)).scalar() or 1.2
-    por_stride = db.query(RegistroAuditoriaHoneypot.categoria_stride, func.count(RegistroAuditoriaHoneypot.id)).filter(RegistroAuditoriaHoneypot.es_ataque.is_(True)).group_by(RegistroAuditoriaHoneypot.categoria_stride).all()
+    riesgo = (
+        db.query(func.avg(RegistroAuditoriaHoneypot.puntaje_riesgo))
+        .filter(RegistroAuditoriaHoneypot.es_ataque.is_(True))
+        .scalar()
+        or 1.2
+    )
+    latencia = db.query(func.avg(RegistroAuditoriaHoneypot.latencia_ms)).scalar() or 0.0
+    por_stride = (
+        db.query(RegistroAuditoriaHoneypot.categoria_stride, func.count(RegistroAuditoriaHoneypot.id))
+        .filter(RegistroAuditoriaHoneypot.es_ataque.is_(True))
+        .group_by(RegistroAuditoriaHoneypot.categoria_stride)
+        .all()
+    )
+    porcentaje = round((ataques / total * 100), 2) if total > 0 else 0.0
     return {
-        "sistema": "Honeypot Perimetral - Productores del Cantón Tisaleo",
+        "sistema": "Honeypot Perimetral - Asociación de Emprendedores de Tisaleo",
+        "total_peticiones": total,
+        "total_ataques_detectados": ataques,
+        "porcentaje_amenazas": porcentaje,
+        "ips_unicas_registradas": ips,
+        "latencia_media_ms": round(float(latencia), 2),
+        "riesgo_promedio_magerit": round(float(riesgo), 2),
+        "distribucion_stride": {cat: cant for cat, cant in por_stride},
         "total_peticiones_interceptadas": total,
         "total_amenazas_detectadas": ataques,
-        "tasa_deteccion_porcentaje": round((ataques / total * 100), 2) if total > 0 else 0.0,
-        "direcciones_ip_unicas": ips,
-        "riesgo_promedio_magerit": round(float(riesgo), 2),
-        "distribucion_stride": {cat: cant for cat, cant in por_stride}
+        "tasa_deteccion_porcentaje": porcentaje,
     }

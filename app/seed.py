@@ -1,73 +1,124 @@
 import hashlib
-from app.database import engine, Base, SessionLocal
-from app.models import UsuarioSenuelo, ProductoInventarioSenuelo
+import os
+from sqlalchemy import text
+from app.database import AdminSessionLocal, Base, admin_engine, ADMIN_DATABASE_URL
+from app.models import ProductoInventarioSenuelo, UsuarioSenuelo
+
+
+def _aplicar_privilegios_minimos_postgres():
+    """Configura el rol operativo honeypot_app con INSERT/SELECT exclusivo en audit_logs (SG04 / CP17)."""
+    if not ADMIN_DATABASE_URL.startswith("postgresql"):
+        return
+
+    app_role = os.getenv("HONEYPOT_DB_APP_USER", "honeypot_app")
+    app_pass = os.getenv("HONEYPOT_DB_APP_PASS", "tisaleo_app_2026")
+    if not app_role.isidentifier():
+        return
+
+    with admin_engine.begin() as conn:
+        existe = conn.execute(
+            text("SELECT 1 FROM pg_roles WHERE rolname = :rol"),
+            {"rol": app_role},
+        ).scalar()
+        if not existe:
+            conn.execute(text(f"CREATE ROLE {app_role} WITH LOGIN PASSWORD '{app_pass}'"))
+
+        conn.execute(text(f"GRANT USAGE ON SCHEMA public TO {app_role}"))
+        conn.execute(
+            text(f"GRANT SELECT, INSERT, UPDATE ON usuarios_senuelo, inventario_tisaleo TO {app_role}")
+        )
+        conn.execute(text(f"GRANT SELECT, INSERT ON audit_logs TO {app_role}"))
+        conn.execute(text(f"REVOKE UPDATE, DELETE, TRUNCATE ON audit_logs FROM {app_role}"))
+        conn.execute(text(f"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO {app_role}"))
+
 
 def inicializar_datos_semilla():
-    """Crea las tablas y carga usuarios y lotes sintéticos de Tisaleo (Cumplimiento LOPDP)."""
-    Base.metadata.create_all(bind=engine)
-    db = SessionLocal()
+    """Crea tablas, aplica mínimo privilegio SQL y carga registros comerciales sintéticos (LOPDP)."""
+    Base.metadata.create_all(bind=admin_engine)
+    _aplicar_privilegios_minimos_postgres()
+
+    db = AdminSessionLocal()
     try:
-        # 1. Si la tabla de usuarios está vacía, insertamos 3 cuentas señuelo
         if db.query(UsuarioSenuelo).count() == 0:
-            db.add_all([
-                UsuarioSenuelo(
-                    username="admin_tisaleo",
-                    correo="admin@productorestisaleo.ec",
-                    password_hash=hashlib.sha256("TisaleoAdmin2026!".encode()).hexdigest(),
-                    rol="administrador_comercial",
-                    asociacion="Unión de Productores de Mora del Cantón Tisaleo"
-                ),
-                UsuarioSenuelo(
-                    username="prod_mora_alobamba",
-                    correo="acopio.alobamba@productorestisaleo.ec",
-                    password_hash=hashlib.sha256("MoraCastilla2026*".encode()).hexdigest(),
-                    rol="productor_tisaleo",
-                    asociacion="Asociación Agropecuaria San Isidro de Tisaleo"
-                ),
-                UsuarioSenuelo(
-                    username="bodega_central",
-                    correo="inventario@productorestisaleo.ec",
-                    password_hash=hashlib.sha256("InventarioTisaleo99#".encode()).hexdigest(),
-                    rol="operador_inventario",
-                    asociacion="Centro de Acopio Cantonal Tisaleo"
-                )
-            ])
+            db.add_all(
+                [
+                    UsuarioSenuelo(
+                        username="admin_tisaleo",
+                        correo="admin@emprendedorestisaleo.ec",
+                        password_hash=hashlib.sha256("TisaleoAdmin2026!".encode()).hexdigest(),
+                        rol="admin",
+                        asociacion="Centro Acopio Central",
+                    ),
+                    UsuarioSenuelo(
+                        username="prod_lacteos_santalucia",
+                        correo="lacteos.santalucia@emprendedorestisaleo.ec",
+                        password_hash=hashlib.sha256("SantaLucia2026*".encode()).hexdigest(),
+                        rol="productor",
+                        asociacion="Sector Santa Lucía",
+                    ),
+                    UsuarioSenuelo(
+                        username="bodega_central",
+                        correo="inventario@emprendedorestisaleo.ec",
+                        password_hash=hashlib.sha256("InventarioTisaleo99#".encode()).hexdigest(),
+                        rol="operador",
+                        asociacion="Acopio Santa Lucía",
+                    ),
+                    UsuarioSenuelo(
+                        username="asoc_quinchicoto_01",
+                        correo="quinchicoto@emprendedorestisaleo.ec",
+                        password_hash=hashlib.sha256("Quinchicoto2026#".encode()).hexdigest(),
+                        rol="productor",
+                        asociacion="Sector Quinchicoto",
+                    ),
+                ]
+            )
             db.commit()
 
-        # 2. Si el inventario está vacío, insertamos 3 lotes señuelo de Mora y Fresa
         if db.query(ProductoInventarioSenuelo).count() == 0:
-            db.add_all([
-                ProductoInventarioSenuelo(
-                    codigo_lote="LOTE-TIS-2026-001",
-                    producto="Mora de Castilla Orgánica",
-                    variedad="Castilla Sin Espina",
-                    productor="Asociación San Isidro - Tisaleo",
-                    sector="Santa Lucía Arriba",
-                    cantidad_gavetas=140,
-                    precio_unitario_usd=13.50,
-                    calidad_exportacion=True
-                ),
-                ProductoInventarioSenuelo(
-                    codigo_lote="LOTE-TIS-2026-002",
-                    producto="Mora de Castilla Tradicional",
-                    variedad="Castilla Con Espina",
-                    productor="Productores Unidos de Alobamba",
-                    sector="Alobamba - Tisaleo",
-                    cantidad_gavetas=215,
-                    precio_unitario_usd=12.00,
-                    calidad_exportacion=True
-                ),
-                ProductoInventarioSenuelo(
-                    codigo_lote="LOTE-TIS-2026-003",
-                    producto="Fresa de Altura Seleccionada",
-                    variedad="Albión",
-                    productor="Finca Agroecológica El Calvario",
-                    sector="El Calvario - Tisaleo",
-                    cantidad_gavetas=95,
-                    precio_unitario_usd=15.25,
-                    calidad_exportacion=True
-                )
-            ])
+            db.add_all(
+                [
+                    ProductoInventarioSenuelo(
+                        codigo_lote="LOTE-TIS-2026-001",
+                        producto="Queso Fresco Artesanal Pasteurizado",
+                        categoria="Lácteos",
+                        productor="Emprendedores Lácteos Santa Lucía",
+                        sector="Santa Lucía",
+                        unidades_disponibles=120,
+                        precio_unitario_usd=3.50,
+                        disponible_venta=True,
+                    ),
+                    ProductoInventarioSenuelo(
+                        codigo_lote="LOTE-TIS-2026-002",
+                        producto="Pulpa Procesada Agroindustrial 500g",
+                        categoria="Agroindustria",
+                        productor="Planta Asociativa Quinchicoto",
+                        sector="Quinchicoto",
+                        unidades_disponibles=180,
+                        precio_unitario_usd=4.25,
+                        disponible_venta=True,
+                    ),
+                    ProductoInventarioSenuelo(
+                        codigo_lote="LOTE-TIS-2026-003",
+                        producto="Calzado de Cuero Línea Trabajo",
+                        categoria="Calzado",
+                        productor="Taller Manufacturero Central Tisaleo",
+                        sector="Centro Cantonal",
+                        unidades_disponibles=65,
+                        precio_unitario_usd=28.00,
+                        disponible_venta=True,
+                    ),
+                    ProductoInventarioSenuelo(
+                        codigo_lote="LOTE-TIS-2026-004",
+                        producto="Canasta Productiva Local Seleccionada",
+                        categoria="Frutales",
+                        productor="Asociación Productiva Santa Lucía",
+                        sector="Santa Lucía",
+                        unidades_disponibles=90,
+                        precio_unitario_usd=14.50,
+                        disponible_venta=True,
+                    ),
+                ]
+            )
             db.commit()
     finally:
         db.close()

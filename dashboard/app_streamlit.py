@@ -6,14 +6,14 @@ import streamlit as st
 from sqlalchemy import create_engine
 
 st.set_page_config(
-    page_title="Monitor Forense Honeypot Tisaleo - STRIDE & MAGERIT v3.0",
+    page_title="Monitoreo Perimetral Honeypot Tisaleo - STRIDE & MAGERIT v3.0",
     page_icon="🛡️",
-    layout="wide"
+    layout="wide",
 )
 
-# Se conecta a PostgreSQL (en Docker o puerto local 5437) o a honeypot_tisaleo.db
-DEFAULT_DB = "postgresql://postgres:tisaleo2026@localhost:5437/honeypot_tisaleo"
+DEFAULT_DB = "postgresql://honeypot_app:tisaleo_app_2026@localhost:5437/honeypot_tisaleo"
 DATABASE_URL = os.getenv("DATABASE_URL", DEFAULT_DB)
+
 
 @st.cache_resource
 def obtener_engine(url: str):
@@ -25,12 +25,13 @@ def obtener_engine(url: str):
     except Exception:
         return create_engine("sqlite:///./honeypot_tisaleo.db")
 
+
 engine = obtener_engine(DATABASE_URL)
 
-st.title("🛡️ Centro de Monitoreo Perimetral - Honeypot Cantón Tisaleo")
+st.title("🛡️ Tablero de Seguridad Perimetral — Honeypot Cantón Tisaleo")
 st.markdown(
-    "**Evaluación Forense en Tiempo Real bajo Metodologías STRIDE y MAGERIT v3.0 — "
-    "Asociación de Productores Agropecuarios del Cantón Tisaleo**"
+    "**Monitoreo Detectivo de Amenazas STRIDE y Evaluación Cuantitativa de Riesgos MAGERIT v3.0 — "
+    "Asociación de Emprendedores de Tisaleo**"
 )
 
 try:
@@ -39,122 +40,147 @@ except Exception:
     df = pd.DataFrame()
 
 if df.empty:
-    st.warning("Aún no existen registros en audit_logs. Ejecuta primero: python scripts/simulador_ataques.py")
+    st.info(
+        "Aún no existen eventos en audit_logs. Ejecuta primero el lote controlado: "
+        "`python scripts/simulador_ataques.py`"
+    )
 else:
-    df_ataques = df[df["es_ataque"] == 1] if df["es_ataque"].dtype != bool else df[df["es_ataque"]]
+    es_bool = df["es_ataque"].dtype == bool
+    df_ataques = df[df["es_ataque"]] if es_bool else df[df["es_ataque"] == 1]
+
+    # Barra Lateral de Control (Figura 18 / CP20)
+    st.sidebar.header("⚙️ Filtros Perimetrales")
+    opciones_stride = sorted(df["categoria_stride"].dropna().unique())
+    opciones_sev = sorted(df["nivel_severidad"].dropna().unique())
+
+    filtro_stride = st.sidebar.multiselect(
+        "Categoría STRIDE:",
+        options=opciones_stride,
+        default=opciones_stride,
+    )
+    filtro_severidad = st.sidebar.multiselect(
+        "Nivel de Severidad:",
+        options=opciones_sev,
+        default=opciones_sev,
+    )
+    estado_vista = st.sidebar.radio(
+        "Estado de eventos:",
+        options=["Todos los eventos", "Solo alertas detectadas", "Solo tráfico normal"],
+        index=0,
+    )
+    if st.sidebar.button("🔄 Recargar desde PostgreSQL"):
+        st.rerun()
 
     total_peticiones = len(df)
     total_ataques = len(df_ataques)
-    tasa_deteccion = round((total_ataques / total_peticiones) * 100, 2) if total_peticiones > 0 else 0.0
-    ips_atacantes = df_ataques["ip_origen"].nunique() if not df_ataques.empty else 0
-    latencia_media = round(df["latencia_ms"].mean(), 2) if "latencia_ms" in df.columns else 11.4
+    porcentaje_ataques = round((total_ataques / total_peticiones) * 100, 2) if total_peticiones > 0 else 0.0
+    ips_unicas = df["ip_origen"].nunique()
+    latencia_media = round(float(df["latencia_ms"].mean()), 2) if "latencia_ms" in df.columns else 0.0
 
-    # =====================================================================
-    # 1. LAS 6 TARJETAS KPI DEL CAPÍTULO IV
-    # =====================================================================
-    k1, k2, k3, k4, k5, k6 = st.columns(6)
+    # Nivel 1: 5 Tarjetas KPI Perimetrales en Tiempo Real (Figura 18 / Figura 25 / CP19)
+    k1, k2, k3, k4, k5 = st.columns(5)
     k1.metric("Peticiones Interceptadas", f"{total_peticiones}")
-    k2.metric("Ataques Detectados", f"{total_ataques}", delta="Vectores Bloqueados")
-    k3.metric("Tasa de Detección", f"{tasa_deteccion}%")
-    k4.metric("IPs Atacantes Únicas", f"{ips_atacantes}")
-    k5.metric("Latencia Media", f"{latencia_media} ms")
-    k6.metric("Disponibilidad", "100.0%", delta="Operativo 24/7")
+    k2.metric("Ataques Detectados", f"{total_ataques} ({porcentaje_ataques}%)", delta="Alertas STRIDE")
+    k3.metric("IPs Únicas", f"{ips_unicas}")
+    k4.metric("Latencia Media", f"{latencia_media} ms")
+    k5.metric("Disponibilidad", "100,0%", delta="Contenedor Activo")
 
     st.divider()
 
-    # =====================================================================
-    # 2. GRÁFICA STRIDE Y GRÁFICA COMPARATIVA MAGERIT v3.0 (9.31 vs 2.10)
-    # =====================================================================
+    # Nivel 2: Analítica Visual STRIDE y Comparativa Cuantitativa MAGERIT v3.0 (CP20 / CP21)
     col_izq, col_der = st.columns(2)
 
     with col_izq:
-        st.subheader("📊 Distribución de Ataques por Categoría STRIDE")
+        st.subheader("📊 Distribución de Incidentes por Categoría STRIDE")
         if not df_ataques.empty:
             stride_counts = df_ataques["categoria_stride"].value_counts().reset_index()
-            stride_counts.columns = ["Categoría STRIDE", "Ataques Detectados"]
+            stride_counts.columns = ["Categoría STRIDE", "Alertas Detectadas"]
             fig_stride = px.bar(
                 stride_counts,
                 x="Categoría STRIDE",
-                y="Ataques Detectados",
+                y="Alertas Detectadas",
                 color="Categoría STRIDE",
                 text_auto=True,
-                color_discrete_sequence=px.colors.qualitative.Bold
+                color_discrete_sequence=px.colors.qualitative.Safe,
             )
-            fig_stride.update_layout(showlegend=False, height=380)
+            fig_stride.update_layout(showlegend=False, height=370)
             st.plotly_chart(fig_stride, use_container_width=True)
+        else:
+            st.info("Sin alertas ofensivas registradas en la ventana actual.")
 
     with col_der:
-        st.subheader("🎯 Mitigación de Riesgo MAGERIT v3.0 (Intrínseco vs Residual)")
-        df_magerit = pd.DataFrame({
-            "Activo / Evaluación": [
-                "Autenticación y JWT",
-                "Catálogo e Inventario",
-                "API REST Perimetral",
-                "PROMEDIO GLOBAL TISALEO"
-            ],
-            "Riesgo Intrínseco (Sin Honeypot)": [9.40, 9.25, 9.28, 9.31],
-            "Riesgo Residual (Con Honeypot)": [2.15, 2.05, 2.10, 2.10]
-        })
+        st.subheader("🎯 Comparativa MAGERIT v3.0 (Riesgo Inicial vs. Residual Modelado)")
+        df_magerit = pd.DataFrame(
+            {
+                "Activo Crítico": [
+                    "Autenticación y JWT (A01)",
+                    "Catálogo e Inventario (A02)",
+                    "API REST Perimetral (A04)",
+                    "PROMEDIO GLOBAL TISALEO",
+                ],
+                "Riesgo Inicial (Intrínseco)": [9.40, 9.25, 9.28, 9.31],
+                "Riesgo Residual (Modelado)": [2.00, 2.10, 2.20, 2.10],
+            }
+        )
 
-        fig_mag = go.Figure(data=[
-            go.Bar(
-                name="Riesgo Intrínseco (9.31 Crítico)",
-                x=df_magerit["Activo / Evaluación"],
-                y=df_magerit["Riesgo Intrínseco (Sin Honeypot)"],
-                text=df_magerit["Riesgo Intrínseco (Sin Honeypot)"],
-                textposition="auto",
-                marker_color="#d62728"
-            ),
-            go.Bar(
-                name="Riesgo Residual (2.10 Bajo)",
-                x=df_magerit["Activo / Evaluación"],
-                y=df_magerit["Riesgo Residual (Con Honeypot)"],
-                text=df_magerit["Riesgo Residual (Con Honeypot)"],
-                textposition="auto",
-                marker_color="#2ca02c"
-            )
-        ])
+        fig_mag = go.Figure(
+            data=[
+                go.Bar(
+                    name="Riesgo Inicial (9,31 Crítico)",
+                    x=df_magerit["Activo Crítico"],
+                    y=df_magerit["Riesgo Inicial (Intrínseco)"],
+                    text=[f"{v:.2f}" for v in df_magerit["Riesgo Inicial (Intrínseco)"]],
+                    textposition="auto",
+                    marker_color="#c0392b",
+                ),
+                go.Bar(
+                    name="Riesgo Residual (2,10 Bajo)",
+                    x=df_magerit["Activo Crítico"],
+                    y=df_magerit["Riesgo Residual (Modelado)"],
+                    text=[f"{v:.2f}" for v in df_magerit["Riesgo Residual (Modelado)"]],
+                    textposition="auto",
+                    marker_color="#1e8449",
+                ),
+            ]
+        )
         fig_mag.update_layout(
             barmode="group",
-            yaxis=dict(title="Puntaje de Riesgo MAGERIT (0 - 10)", range=[0, 10.8]),
-            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
-            height=380
+            yaxis={"title": "Índice MAGERIT Normalizado (0,00 - 10,00)", "range": [0, 10.8]},
+            legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "right", "x": 1},
+            height=370,
         )
         st.plotly_chart(fig_mag, use_container_width=True)
 
     st.divider()
 
-    # =====================================================================
-    # 3. TABLA FORENSE FILTRABLE DE AUDIT_LOGS
-    # =====================================================================
-    st.subheader("🕵️‍♂️ Bitácora Forense Filtrable (Tabla audit_logs - PostgreSQL)")
-
-    f1, f2, f3 = st.columns(3)
-    with f1:
-        filtro_stride = st.multiselect(
-            "Filtrar por Categoría STRIDE:",
-            options=sorted(df["categoria_stride"].dropna().unique()),
-            default=sorted(df["categoria_stride"].dropna().unique())
-        )
-    with f2:
-        filtro_severidad = st.multiselect(
-            "Filtrar por Nivel de Severidad:",
-            options=sorted(df["nivel_severidad"].dropna().unique()),
-            default=sorted(df["nivel_severidad"].dropna().unique())
-        )
-    with f3:
-        solo_ataques = st.checkbox("Mostrar únicamente ataques confirmados", value=False)
+    # Nivel 3: Explorador de Evidencias audit_logs (Solo Lectura)
+    st.subheader("🕵️ Explorador de Evidencias Digitales (`audit_logs` — PostgreSQL 15 UTC)")
 
     df_filtrado = df[
-        df["categoria_stride"].isin(filtro_stride) &
-        df["nivel_severidad"].isin(filtro_severidad)
+        df["categoria_stride"].isin(filtro_stride) & df["nivel_severidad"].isin(filtro_severidad)
     ]
-    if solo_ataques:
+    if estado_vista == "Solo alertas detectadas":
         df_filtrado = df_filtrado[df_filtrado["es_ataque"] == True]
+    elif estado_vista == "Solo tráfico normal":
+        df_filtrado = df_filtrado[df_filtrado["es_ataque"] == False]
 
     columnas_mostrar = [
-        "id", "timestamp", "ip_origen", "metodo_http", "endpoint",
-        "tipo_ataque", "categoria_stride", "activo_magerit",
-        "nivel_severidad", "puntaje_riesgo", "payload_capturado", "latencia_ms"
+        "id",
+        "timestamp",
+        "ip_origen",
+        "metodo_http",
+        "endpoint",
+        "query_params",
+        "user_agent",
+        "codigo_respuesta",
+        "es_ataque",
+        "tipo_ataque",
+        "categoria_stride",
+        "activo_magerit",
+        "nivel_severidad",
+        "puntaje_riesgo",
+        "payload_capturado",
+        "latencia_ms",
     ]
-    st.dataframe(df_filtrado[columnas_mostrar], use_container_width=True, height=340)
+    columnas_presentes = [c for c in columnas_mostrar if c in df_filtrado.columns]
+    st.dataframe(df_filtrado[columnas_presentes], use_container_width=True, height=350)

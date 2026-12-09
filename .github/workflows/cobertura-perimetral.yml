@@ -1,4 +1,4 @@
-name: Cobertura Perimetral Pytest
+name: Cobertura Perimetral STRIDE y MAGERIT (H.U.04)
 
 on:
   push:
@@ -8,8 +8,8 @@ on:
   workflow_dispatch:
 
 jobs:
-  pytest-coverage:
-    name: Cobertura Unitaria Python 3.11
+  test-cobertura-perimetral:
+    name: Cobertura de Reglas Heuristicas y Valores Limite
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -18,5 +18,5 @@ jobs:
           python-version: "3.11"
       - name: Instalar dependencias
         run: pip install -r requirements.txt
-      - name: Ejecutar suite completa y medir cobertura
-        run: pytest -v --cov=app --cov-report=term-missing
+      - name: Ejecutar bateria integral con cobertura XML
+        run: pytest -v --cov=app --cov-report=xml tests/test_honeypot.py

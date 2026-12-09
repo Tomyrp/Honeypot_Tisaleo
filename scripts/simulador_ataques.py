@@ -3,120 +3,148 @@ import requests
 
 BASE_URL = "http://127.0.0.1:8000"
 
-ESCENARIOS = [
-    # 1. Tráfico legítimo de productores del Cantón Tisaleo
+LOTE_CONTROLADO_11_INICIALES = [
+    # 1 a 4: Operaciones comerciales legítimas de control (0 falsos positivos esperados)
     {
-        "nombre": "Consulta Legítima de Inventario (Mora de Castilla)",
+        "etiqueta": "[01/16] Tráfico Legítimo (Consulta Lácteos Santa Lucía)",
         "metodo": "GET",
-        "ruta": "/api/v1/inventario?sector=Alobamba",
+        "ruta": "/api/v1/inventario?categoria=Lácteos",
         "headers": {"X-Forwarded-For": "190.152.14.21", "User-Agent": "Mozilla/5.0 (Windows NT 10.0)"},
-        "json": None
+        "json": None,
     },
-    # 2. Inyección SQL (SQLi) -> STRIDE: Tampering (Crítico 9.4)
     {
-        "nombre": "Ataque de Inyección SQL (Bypass Login)",
+        "etiqueta": "[02/16] Tráfico Legítimo (Login socio válido)",
         "metodo": "POST",
         "ruta": "/api/v1/auth/login",
-        "headers": {"X-Forwarded-For": "45.133.1.88", "User-Agent": "sqlmap/1.7.2#stable"},
-        "json": {"username": "admin_tisaleo' OR '1'='1' --", "password": "x"}
+        "headers": {"X-Forwarded-For": "190.152.14.21", "User-Agent": "Mozilla/5.0 (Windows NT 10.0)"},
+        "json": {"username": "prod_lacteos_santalucia", "password": "SantaLucia2026*"},
     },
     {
-        "nombre": "Ataque de Inyección SQL (UNION SELECT en Inventario)",
+        "etiqueta": "[03/16] Tráfico Legítimo (Filtro Agroindustria Quinchicoto)",
         "metodo": "GET",
-        "ruta": "/api/v1/inventario?variedad=Castilla' UNION SELECT username, password_hash FROM usuarios_senuelo --",
-        "headers": {"X-Forwarded-For": "45.133.1.88", "User-Agent": "Mozilla/5.0"},
-        "json": None
+        "ruta": "/api/v1/inventario?sector=Quinchicoto",
+        "headers": {"X-Forwarded-For": "190.152.14.21", "User-Agent": "Mozilla/5.0 (Linux; Android 14)"},
+        "json": None,
     },
-    # 3. Cross-Site Scripting (XSS) -> STRIDE: Tampering (Alto 8.1)
     {
-        "nombre": "Inyección Cross-Site Scripting (XSS almacenado en Lote)",
+        "etiqueta": "[04/16] Tráfico Legítimo (Alta lote comercial válido)",
         "metodo": "POST",
         "ruta": "/api/v1/inventario",
-        "headers": {"X-Forwarded-For": "185.220.101.44", "User-Agent": "Mozilla/5.0"},
+        "headers": {"X-Forwarded-For": "190.152.14.21", "User-Agent": "Mozilla/5.0 (Windows NT 10.0)"},
         "json": {
-            "codigo_lote": "LOTE-XSS-999",
-            "producto": "<script>alert(document.cookie)</script>",
-            "variedad": "Castilla",
-            "productor": "Atacante Externo",
-            "sector": "Tisaleo",
-            "cantidad_gavetas": 10,
-            "precio_unitario_usd": 12.0,
-            "calidad_exportacion": True
-        }
+            "codigo_lote": f"LOTE-LEG-{int(time.time()) % 100000}",
+            "producto": "Yogurt Natural Artesanal 1L",
+            "categoria": "Lácteos",
+            "productor": "Emprendedores Santa Lucía",
+            "sector": "Santa Lucía",
+            "unidades_disponibles": 60,
+            "precio_unitario_usd": 2.75,
+            "disponible_venta": True,
+        },
     },
-    # 4. Escalamiento de Privilegios -> STRIDE: Elevation of Privilege (Crítico 9.2)
+    # 5 a 11: Siete vectores hostiles individuales (SQLi, XSS, EoP, Path Traversal, ZAP, Nmap)
     {
-        "nombre": "Intento de Escalamiento de Privilegios (Inyección rol: admin)",
+        "etiqueta": "[05/16] Vector SQLi Login (' OR '1'='1' --)",
+        "metodo": "POST",
+        "ruta": "/api/v1/auth/login",
+        "headers": {"X-Forwarded-For": "45.33.32.156", "User-Agent": "Mozilla/5.0"},
+        "json": {"username": "admin_tisaleo' OR '1'='1' --", "password": "x"},
+    },
+    {
+        "etiqueta": "[06/16] Vector SQLi Catálogo (UNION SELECT password_hash)",
+        "metodo": "GET",
+        "ruta": "/api/v1/inventario?busqueda=queso' UNION SELECT username,password_hash FROM usuarios_senuelo--",
+        "headers": {"X-Forwarded-For": "185.220.101.9", "User-Agent": "Mozilla/5.0"},
+        "json": None,
+    },
+    {
+        "etiqueta": "[07/16] Vector XSS Almacenado (<script>alert('xss')</script>)",
+        "metodo": "POST",
+        "ruta": "/api/v1/inventario",
+        "headers": {"X-Forwarded-For": "103.27.124.88", "User-Agent": "Mozilla/5.0"},
+        "json": {
+            "codigo_lote": f"LOTE-XSS-{int(time.time()) % 100000}",
+            "producto": "<script>alert('xss')</script>",
+            "categoria": "Comercial",
+            "productor": "Actor Externo",
+            "sector": "Tisaleo",
+            "unidades_disponibles": 10,
+            "precio_unitario_usd": 12.0,
+            "disponible_venta": True,
+        },
+    },
+    {
+        "etiqueta": '[08/16] Vector Escalamiento JSON ("rol": "admin")',
         "metodo": "POST",
         "ruta": "/api/v1/auth/register",
-        "headers": {"X-Forwarded-For": "103.145.13.90", "User-Agent": "Curl/8.1"},
+        "headers": {"X-Forwarded-For": "91.240.118.17", "User-Agent": "Curl/8.4.0"},
         "json": {
-            "username": "hacker_root",
-            "correo": "root@exploit.org",
+            "username": f"hacker_root_{int(time.time()) % 10000}",
+            "correo": f"root_{int(time.time()) % 10000}@exploit.test",
             "password": "RootPassword123!",
             "rol": "admin",
-            "asociacion": "Infiltración Perimetral"
-        }
+            "asociacion": "Infiltración Perimetral",
+        },
     },
-    # 5. Path Traversal -> STRIDE: Information Disclosure (Alto 7.8)
     {
-        "nombre": "Ataque Path Traversal (Lectura de /etc/passwd)",
+        "etiqueta": "[09/16] Vector Path Traversal (../../../../etc/passwd)",
         "metodo": "GET",
-        "ruta": "/api/v1/inventario?sector=../../../../etc/passwd",
-        "headers": {"X-Forwarded-For": "91.240.118.172", "User-Agent": "Nikto/2.1.6"},
-        "json": None
+        "ruta": "/api/v1/inventario?categoria=../../../../etc/passwd",
+        "headers": {"X-Forwarded-For": "194.26.29.112", "User-Agent": "Mozilla/5.0"},
+        "json": None,
     },
-    # 6. Escaneo Automatizado (OWASP ZAP y Nmap) -> STRIDE: Information Disclosure (Medio 6.8)
     {
-        "nombre": "Reconocimiento Automatizado con OWASP ZAP",
+        "etiqueta": "[10/16] Sonda Escáner DAST (User-Agent: OWASP ZAP/2.17.0)",
         "metodo": "GET",
         "ruta": "/api/v1/inventario",
-        "headers": {"X-Forwarded-For": "172.18.0.5", "User-Agent": "Mozilla/5.0 (compatible; OWASP ZAP/2.14.0)"},
-        "json": None
+        "headers": {"X-Forwarded-For": "172.20.0.5", "User-Agent": "Mozilla/5.0 (compatible; OWASP ZAP/2.17.0)"},
+        "json": None,
     },
     {
-        "nombre": "Escaneo de Servicios Web con Nmap NSE",
+        "etiqueta": "[11/16] Sonda Red NSE (User-Agent: Nmap Scripting Engine)",
         "metodo": "GET",
-        "ruta": "/api/v1/auth/me",
-        "headers": {"X-Forwarded-For": "172.18.0.9", "User-Agent": "Mozilla/5.0 (compatible; Nmap Scripting Engine)"},
-        "json": None
-    }
+        "ruta": "/api/v1/inventario",
+        "headers": {"X-Forwarded-For": "172.20.0.6", "User-Agent": "Mozilla/5.0 (compatible; Nmap Scripting Engine)"},
+        "json": None,
+    },
 ]
 
-def ejecutar_simulacion():
-    print("=" * 72)
-    print(" INICIANDO SIMULADOR DE ATAQUES PERIMETRALES - HONEYPOT CANTÓN TISALEO")
-    print("=" * 72)
 
-    for i, esc in enumerate(ESCENARIOS, start=1):
+def ejecutar_simulacion():
+    print("=" * 74)
+    print(" SIMULADOR PERIMETRAL CONTROLADO — PLATAFORMA COMERCIAL CANTÓN TISALEO")
+    print("=" * 74)
+
+    for esc in LOTE_CONTROLADO_11_INICIALES:
         url = f"{BASE_URL}{esc['ruta']}"
         if esc["metodo"] == "GET":
             resp = requests.get(url, headers=esc["headers"], timeout=10)
         else:
             resp = requests.post(url, headers=esc["headers"], json=esc["json"], timeout=10)
-        print(f"[{i:02d}] {esc['nombre']} | IP: {esc['headers']['X-Forwarded-For']} -> HTTP {resp.status_code}")
-        time.sleep(0.25)
+        print(f"{esc['etiqueta']} -> HTTP {resp.status_code}")
+        time.sleep(0.15)
 
-    # 7. Ráfaga de Fuerza Bruta (Hydra) en /api/v1/auth/login -> STRIDE: Spoofing (Alto 8.5)
-    print("\n[+] Lanzando ráfaga de Fuerza Bruta (Diccionario Hydra) contra /api/v1/auth/login...")
-    for intento in range(1, 6):
+    # 12 a 16: Cinco intentos de fuerza bruta Hydra (total: 4 legítimas + 12 hostiles = 16 peticiones)
+    for idx, intento in enumerate(range(1, 6), start=12):
         resp = requests.post(
             f"{BASE_URL}/api/v1/auth/login",
-            headers={"X-Forwarded-For": "198.51.100.77", "User-Agent": "Hydra v9.4"},
-            json={"username": "prod_mora_alobamba", "password": f"ClaveFalsa_{intento}"},
-            timeout=10
+            headers={"X-Forwarded-For": "198.51.100.77", "User-Agent": "Mozilla/5.0 (Hydra)"},
+            json={"username": "prod_lacteos_santalucia", "password": f"ClaveErronea_{intento}"},
+            timeout=10,
         )
-        print(f"    -> Intento Fuerza Bruta #{intento} | IP: 198.51.100.77 -> HTTP {resp.status_code} (Token Señuelo Entregado)")
-        time.sleep(0.2)
+        print(f"[{idx:02d}/16] Ráfaga Hydra Fuerza Bruta #{intento} (198.51.100.77) -> HTTP {resp.status_code}")
+        time.sleep(0.15)
 
     resumen = requests.get(f"{BASE_URL}/api/v1/auditoria/resumen", timeout=10).json()
-    print("\n" + "=" * 72)
-    print(" RESUMEN FORENSE REGISTRADO EN EL HONEYPOT (STRIDE & MAGERIT):")
-    print(f" * Total Peticiones Interceptadas : {resumen['total_peticiones_interceptadas']}")
-    print(f" * Total Amenazas Detectadas      : {resumen['total_amenazas_detectadas']}")
-    print(f" * Tasa de Detección              : {resumen['tasa_deteccion_porcentaje']}%")
-    print(f" * Riesgo Promedio MAGERIT        : {resumen['riesgo_promedio_magerit']} / 10")
-    print("=" * 72)
+    print("-" * 74)
+    print(
+        f"RESUMEN EN BITÁCORA: {resumen['total_peticiones']} eventos totales | "
+        f"{resumen['total_ataques_detectados']} alertas detectadas ({resumen['porcentaje_amenazas']}%) | "
+        f"IPs únicas: {resumen['ips_unicas_registradas']} | "
+        f"Latencia media: {resumen['latencia_media_ms']} ms"
+    )
+    print("=" * 74)
+
 
 if __name__ == "__main__":
     ejecutar_simulacion()
