@@ -1,0 +1,41 @@
+env:
+  contexts:
+  - name: baseline
+    urls:
+    - http://honeypot_api:8000/docs
+    - http://honeypot_api:8000/
+    - http://honeypot_api:8000/api/v1/inventario
+    excludePaths: []
+  parameters:
+    failOnError: true
+    progressToStdout: true
+jobs:
+- type: passiveScan-config
+  parameters:
+    enableTags: false
+    maxAlertsPerRule: 10
+- type: requestor
+  requests:
+  - url: http://honeypot_api:8000/docs
+    method: GET
+  - url: http://honeypot_api:8000/
+    method: GET
+  - url: http://honeypot_api:8000/api/v1/inventario
+    method: GET
+- type: spider
+  parameters:
+    url: http://honeypot_api:8000/docs
+    maxDuration: 1
+- type: spider
+  parameters:
+    url: http://honeypot_api:8000/
+    maxDuration: 1
+- type: passiveScan-wait
+  parameters:
+    maxDuration: 0
+- type: report
+  parameters:
+    template: traditional-html
+    reportDir: /zap/wrk/
+    reportFile: reporte_owasp_zap_ciclo2_docs.html
+    reportTitle: ZAP Scanning Report
